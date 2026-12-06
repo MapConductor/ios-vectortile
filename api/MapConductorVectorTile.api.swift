@@ -1,6 +1,8 @@
 import CMvtRender
+import CryptoKit
 import Foundation
 import MapConductorCore
+import MapConductorPMTiles
 import MapConductorVectorStyle
 import Metal
 import Swift
@@ -150,7 +152,7 @@ final public class VectorStyleHandoff {
   final public let support: any MapConductorCore::VectorStyleSupport
   final public let diagnostics: [Swift::String]
   final public let filesRoute: Swift::String?
-  public init(styleJSON: Swift::String, rules: MapConductorVectorStyle::StyleRules = .none, support: any MapConductorCore::VectorStyleSupport, server: MapConductorCore::LocalTileServer = TileServerRegistry.get(), offlinePackage: MapConductorVectorTile::OfflinePackage? = nil, online: Swift::Bool = true, headers: [Swift::String : Swift::String] = [:], sourceCacheDirectory: Foundation::URL? = nil, sourceCacheBytes: Swift::Int = 128 * 1024 * 1024)
+  public init(styleJSON: Swift::String, rules: MapConductorVectorStyle::StyleRules = .none, support: any MapConductorCore::VectorStyleSupport, server: MapConductorCore::LocalTileServer = TileServerRegistry.get(), offlinePackage: MapConductorVectorTile::OfflinePackage? = nil, online: Swift::Bool = true, headers: [Swift::String : Swift::String] = [:], sourceCacheDirectory: Foundation::URL? = nil, sourceCacheBytes: Swift::Int = 128 * 1024 * 1024, onDiagnostics: (([Swift::String]) -> Swift::Void)? = nil)
   final public func dispose()
   public static func attributions(ofStyle json: Swift::String) -> [Swift::String]
   @objc deinit
@@ -246,6 +248,8 @@ final public class VectorTileRenderer {
   final public func neededGlyphs(z: Swift::UInt8, x: Swift::UInt32, y: Swift::UInt32, tiles: [Foundation::Data?], sourceZoomOffset: Swift::Int = 0) throws -> [Swift::String]
   @discardableResult
   final public func addGlyphs(_ pbf: Foundation::Data) throws -> Swift::Int
+  @discardableResult
+  final public func addGlyphs(_ pbf: Foundation::Data, forURL url: Swift::String) throws -> Swift::Int
   final public func hasGlyphs() throws -> Swift::Bool
   final public func spriteURLs(pixelRatio: Swift::UInt32 = 2) throws -> (json: Swift::String, png: Swift::String)?
   @discardableResult

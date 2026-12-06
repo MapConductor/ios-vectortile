@@ -91,8 +91,10 @@ public final class VectorTileRenderer {
      20: that extent decides which tile a label draws in; collisions are
          judged on the layout box again, so labels are as dense as before.
      24: Google's finer target grids retain the parent style zoom and paint sizes.
+     25: glyphs are filed under the font the style asked for, so labels in
+         fonts whose PBF names itself differently (Protomaps) draw.
      */
-    public static let outputVersion = 24
+    public static let outputVersion = 25
 
     private var handle: OpaquePointer?
 
@@ -330,6 +332,26 @@ public final class VectorTileRenderer {
             let count = pbf.withUnsafeBytes { buffer in
                 mvt_renderer_add_glyphs(
                     live, buffer.bindMemory(to: UInt8.self).baseAddress, pbf.count
+                )
+            }
+            guard count >= 0 else { throw VectorTileError.renderFailed(count) }
+            return Int(count)
+        }
+    }
+
+    /// Adds the glyph range fetched from `url`, filed under the font that URL
+    /// asked for rather than the name inside the PBF. Returns how many glyphs
+    /// it carried.
+    ///
+    /// Use this whenever the URL is known: some servers name their fonts
+    /// differently inside (the Protomaps fonts answer `Noto Sans Regular`
+    /// with `Sans Regular`), and glyphs filed under that name are never found.
+    @discardableResult
+    public func addGlyphs(_ pbf: Data, forURL url: String) throws -> Int {
+        return try withRenderer { live in
+            let count = pbf.withUnsafeBytes { buffer in
+                mvt_renderer_add_glyphs_for_url(
+                    live, url, buffer.bindMemory(to: UInt8.self).baseAddress, pbf.count
                 )
             }
             guard count >= 0 else { throw VectorTileError.renderFailed(count) }
