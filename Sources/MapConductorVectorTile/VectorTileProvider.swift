@@ -83,6 +83,9 @@ public final class VectorTileProvider: TileProvider {
     private let sourceDiskCache: SourceTileDiskCache?
     /// The PMTiles archives the style reads from; empty when it names none.
     private let pmtiles: PMTilesSources
+    /// An offline package's fetcher, through which archive tiles are read so
+    /// its online switch holds for them too.
+    private let packageFetcher: OfflinePackage.Fetcher?
 
     /// Source tiles keyed by URL.
     ///
@@ -327,8 +330,19 @@ public final class VectorTileProvider: TileProvider {
         /// `headers` when `fetchTile` is nil; with a custom `fetchTile` and no
         /// `revalidate`, cached tiles are never checked. Throwing (offline,
         /// say) leaves the cached tile as it is.
-        revalidate: ((URL, SourceValidators) throws -> SourceResponse)? = nil
+        revalidate: ((URL, SourceValidators) throws -> SourceResponse)? = nil,
+        /// An offline package to read through. Stands in for `fetchTile`,
+        /// `localTile` and `revalidate` where those are nil, and is the one
+        /// thing that stops a `pmtiles://` source going to the network: its
+        /// tiles are read from the archive only while the fetcher is
+        /// ``OfflinePackage/Fetcher/online``.
+        offlinePackage packageFetcher: OfflinePackage.Fetcher? = nil
     ) throws {
+        let fetchTile = fetchTile ?? packageFetcher.map { fetcher in { url in try fetcher.fetch(url) } }
+        let localTile = localTile ?? packageFetcher.map { fetcher in { url in fetcher.local(url) } }
+        let revalidate = revalidate ?? packageFetcher.map { fetcher in { url, validators in
+            try fetcher.revalidate(url, validators: validators)
+        } }
         // The renderer needs the points a tile covers on screen, not the
         // pixels a render asks for (the label pass draws at twice the
         // pixels). It sets the size the style draws at and the zoom its
@@ -351,6 +365,7 @@ public final class VectorTileProvider: TileProvider {
             throw error
         }
         self.pmtiles = pmtiles
+        self.packageFetcher = packageFetcher
         self.tileSize = tileSize
         if let fetchTile {
             // Public test/custom transports keep their existing synchronous
@@ -1240,8 +1255,15 @@ public final class VectorTileProvider: TileProvider {
         do {
             if pmtiles.owns(key) {
                 // A remote archive: ranges of one file, which no HTTP cache
-                // below could revalidate by this URL.
-                let bytes = try pmtiles.tile(key)
+                // below could revalidate by this URL. Through an offline
+                // package's fetcher when there is one, so its online switch
+                // holds here too.
+                let bytes: Data?
+                if let packageFetcher {
+                    bytes = try packageFetcher.fetch(url) { [pmtiles] _ in try pmtiles.tile(key) }
+                } else {
+                    bytes = try pmtiles.tile(key)
+                }
                 response = SourceResponse(status: bytes == nil ? 404 : 200, body: bytes)
             } else {
                 response = try sourceFetch(url, cancellation)
