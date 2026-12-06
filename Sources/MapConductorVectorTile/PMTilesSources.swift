@@ -34,8 +34,10 @@ final class PMTilesSources: @unchecked Sendable {
     }
 
     /// Whether `styleJSON` may name an archive; cheap, and may say yes wrongly.
+    /// Only the scheme's name is looked for: a style that has been through a
+    /// JSON writer may spell the URL `pmtiles:\/\/`.
     static func mayName(_ styleJSON: String) -> Bool {
-        styleJSON.contains(scheme)
+        styleJSON.contains("pmtiles:")
     }
 
     /**
@@ -55,7 +57,19 @@ final class PMTilesSources: @unchecked Sendable {
         try rewrite(styleJSON) { token in "\(filesUrl)/\(Self.servedDir)/\(token)/{z}/{x}/{y}.mvt" }
     }
 
-    private func rewrite(_ styleJSON: String, template: (String) -> String) throws -> String {
+    /**
+     `styleJSON` with each PMTiles source's zoom range and bounds written in
+     from its archive's header, and the `pmtiles://` URL left as it is.
+
+     What an offline package keeps: a style like this is rewritten later
+     without opening the archive, which on a device with no network is the
+     difference between a map and an error.
+     */
+    func annotate(_ styleJSON: String) throws -> String {
+        try rewrite(styleJSON, template: nil)
+    }
+
+    private func rewrite(_ styleJSON: String, template: ((String) -> String)?) throws -> String {
         guard Self.mayName(styleJSON) else { return styleJSON }
         guard
             var style = try JSONSerialization.jsonObject(with: Data(styleJSON.utf8)) as? [String: Any],
@@ -69,22 +83,30 @@ final class PMTilesSources: @unchecked Sendable {
                 let location = Self.location(of: source)
             else { continue }
             let token = token(of: location)
-            let header = try open(token).header
-            guard header.tileType == .mvt else {
-                throw PMTilesError("source \"\(id)\" is a \(header.tileType) archive; a vector source needs MVT tiles")
+            // The archive is opened -- read -- only for what the style does
+            // not already say. A style that says it all (an annotated one)
+            // is rewritten without the network.
+            if source["minzoom"] == nil || source["maxzoom"] == nil || source["bounds"] == nil {
+                let header = try open(token).header
+                guard header.tileType == .mvt else {
+                    throw PMTilesError("source \"\(id)\" is a \(header.tileType) archive; a vector source needs MVT tiles")
+                }
+                // The style's own range wins: it may stop short of the archive
+                // on purpose. Without one, the archive says what it has, and
+                // beyond its deepest zoom its deepest tiles are over-zoomed.
+                if source["minzoom"] == nil { source["minzoom"] = header.minZoom }
+                if source["maxzoom"] == nil { source["maxzoom"] = header.maxZoom }
+                if source["bounds"] == nil {
+                    source["bounds"] = [header.minLongitude, header.minLatitude, header.maxLongitude, header.maxLatitude]
+                }
+                changed = true
             }
-            source.removeValue(forKey: "url")
-            source["tiles"] = [template(token)]
-            // The style's own range wins: it may stop short of the archive on
-            // purpose. Without one, the archive says what it has, and beyond
-            // its deepest zoom its deepest tiles are over-zoomed.
-            if source["minzoom"] == nil { source["minzoom"] = header.minZoom }
-            if source["maxzoom"] == nil { source["maxzoom"] = header.maxZoom }
-            if source["bounds"] == nil {
-                source["bounds"] = [header.minLongitude, header.minLatitude, header.maxLongitude, header.maxLatitude]
+            if let template {
+                source.removeValue(forKey: "url")
+                source["tiles"] = [template(token)]
+                changed = true
             }
             sources[id] = source
-            changed = true
         }
         guard changed else { return styleJSON }
         style["sources"] = sources

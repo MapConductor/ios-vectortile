@@ -248,6 +248,16 @@ public final class OfflinePackage: @unchecked Sendable {
         }
 
         public func fetch(_ url: URL) throws -> Data? {
+            try fetch(url, read: upstream)
+        }
+
+        /**
+         ``fetch(_:)``, with `read` in place of the upstream fetch: the
+         package, then -- only while ``online`` -- `read`. For sources the
+         provider reads itself (a remote PMTiles archive), so going offline
+         stops them too.
+         */
+        func fetch(_ url: URL, read: (URL) throws -> Data?) throws -> Data? {
             if let packaged = package.bytes(for: url.absoluteString) {
                 bump { $0.packageHits += 1 }
                 return packaged
@@ -257,7 +267,7 @@ public final class OfflinePackage: @unchecked Sendable {
                 throw OfflineUnavailableError(url: url.absoluteString)
             }
             bump { $0.networkFetches += 1 }
-            return upstream(url)
+            return try read(url)
         }
 
         private func bump(_ change: (inout Stats) -> Void) {

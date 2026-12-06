@@ -46,6 +46,9 @@ public final class VectorStyleHandoff {
     /// The files route serving the style's `pmtiles://` sources, when it names any.
     private let pmtilesRoute: String?
     private let pmtiles: PMTilesSources?
+    /// The archives an offline package's style names, read for what the
+    /// package lacks while online.
+    private let packagePMTiles: PMTilesSources?
 
     /**
      - Parameters:
@@ -104,6 +107,17 @@ public final class VectorStyleHandoff {
             let route = "vectortile-package-\(offlinePackage.manifest.styleDigest.prefix(12))-\(online ? "online" : "offline")"
             filesRoute = route
             var fallback: (@Sendable (String) -> Data?)?
+            // A package of a style with PMTiles sources names their tiles by
+            // the internal URLs; what it lacks is read from the archives, not
+            // HTTP. The package's style says each source's range already, so
+            // nothing is opened until a tile is wanted.
+            var archives: PMTilesSources?
+            if online, PMTilesSources.mayName(offlinePackage.styleJSON) {
+                let sources = PMTilesSources(headers: headers)
+                _ = try? sources.rewrite(offlinePackage.styleJSON)
+                archives = sources
+            }
+            packagePMTiles = archives
             if online {
                 // The local server runs this on its concurrent queue, outside
                 // the render lane, and answers package files on the
@@ -114,10 +128,16 @@ public final class VectorStyleHandoff {
                     headers: headers
                 )
                 fallback = { relative in
-                    guard
-                        let upstream = offlinePackage.upstreamURL(forRelativePath: relative),
-                        let target = VectorTileProvider.parse(upstream)
-                    else { return nil }
+                    guard let upstream = offlinePackage.upstreamURL(forRelativePath: relative) else { return nil }
+                    if let archives, archives.owns(upstream) {
+                        do {
+                            return try archives.tile(upstream)
+                        } catch {
+                            NSLog("[MapConductorVectorTile] PMTiles tile could not be read: \(upstream): \(error)")
+                            return nil
+                        }
+                    }
+                    guard let target = VectorTileProvider.parse(upstream) else { return nil }
                     return upstreamCache.bytes(for: target)
                 }
             }
@@ -129,6 +149,7 @@ public final class VectorStyleHandoff {
             served = offlinePackage.styleServed(by: server.filesUrl(routeId: route))
         } else {
             filesRoute = nil
+            packagePMTiles = nil
             served = adjusted
         }
         if offlinePackage == nil, PMTilesSources.mayName(served) {
@@ -198,6 +219,7 @@ public final class VectorStyleHandoff {
         if let filesRoute { server.unregisterFiles(routeId: filesRoute) }
         if let pmtilesRoute { server.unregisterFiles(routeId: pmtilesRoute) }
         pmtiles?.close()
+        packagePMTiles?.close()
     }
 
     /**
