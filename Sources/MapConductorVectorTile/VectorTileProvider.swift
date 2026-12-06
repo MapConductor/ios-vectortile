@@ -1,5 +1,6 @@
 import Foundation
 import MapConductorCore
+import MapConductorPMTiles
 import MapConductorVectorStyle
 import UIKit
 
@@ -80,6 +81,8 @@ public final class VectorTileProvider: TileProvider {
     /// is the only one allowed to go out.
     private let revalidator: ((URL, SourceValidators) throws -> SourceResponse)?
     private let sourceDiskCache: SourceTileDiskCache?
+    /// The PMTiles archives the style reads from; empty when it names none.
+    private let pmtiles: PMTilesSources
 
     /// Source tiles keyed by URL.
     ///
@@ -330,8 +333,24 @@ public final class VectorTileProvider: TileProvider {
         // pixels a render asks for (the label pass draws at twice the
         // pixels). It sets the size the style draws at and the zoom its
         // expressions are read at.
-        let drawn = try drawnStyleJSON(styleJSON, rules)
-        self.renderer = try VectorTileRenderer(styleJSON: drawn, displayTileSize: tileSize)
+        // `pmtiles://` sources become tiles this provider reads from the
+        // archives itself; the renderer only ever sees tile URLs.
+        let pmtiles = PMTilesSources(headers: headers)
+        let drawn: String
+        do {
+            drawn = try drawnStyleJSON(try pmtiles.rewrite(styleJSON), rules)
+            self.renderer = try VectorTileRenderer(styleJSON: drawn, displayTileSize: tileSize)
+        } catch let error as VectorTileError {
+            pmtiles.close()
+            throw error
+        } catch let error as PMTilesError {
+            pmtiles.close()
+            throw VectorTileError.styleRejected("a PMTiles source could not be opened: \(error)")
+        } catch {
+            pmtiles.close()
+            throw error
+        }
+        self.pmtiles = pmtiles
         self.tileSize = tileSize
         if let fetchTile {
             // Public test/custom transports keep their existing synchronous
@@ -437,6 +456,7 @@ public final class VectorTileProvider: TileProvider {
         // when the last provider goes away; closing one must not evict them.
         groundRasters.removeAll()
         diskCache?.flush()
+        pmtiles.close()
     }
 
     /// Called only before the successor is registered with the tile server.
@@ -491,7 +511,13 @@ public final class VectorTileProvider: TileProvider {
     /// The caller still has to make the map drop its *raster* tiles; pass a new
     /// `cacheKey` to `LocalTileServer.urlTemplate`.
     public func setStyle(_ styleJSON: String, rules: StyleRules = .none) throws {
-        let drawn = try drawnStyleJSON(styleJSON, rules)
+        let readable: String
+        do {
+            readable = try pmtiles.rewrite(styleJSON)
+        } catch let error as PMTilesError {
+            throw VectorTileError.styleRejected("a PMTiles source could not be opened: \(error)")
+        }
+        let drawn = try drawnStyleJSON(readable, rules)
         try renderer.setStyle(drawn)
         // Rendered tiles are keyed by style, so the old ones simply stop being
         // found. Nothing has to be deleted.
@@ -1144,6 +1170,26 @@ public final class VectorTileProvider: TileProvider {
             stats.memoryHits += 1
             return cached as Data
         }
+        // An archive on the device answers in place, like a package. Its
+        // tiles are not kept on disk: they are on disk already. A read that
+        // fails here is tried once more in `transfer`, which reports it.
+        if pmtiles.isLocal(key) {
+            let read: Data?
+            do {
+                read = try pmtiles.tile(key)
+            } catch {
+                return nil
+            }
+            guard let bytes = read, !bytes.isEmpty else {
+                lock.lock()
+                empties.insert(true, for: key, cost: key.utf8.count + 128)
+                lock.unlock()
+                return nil
+            }
+            stats.localHits += 1
+            cache.insert(bytes, for: key, cost: bytes.count + key.utf8.count + 128)
+            return bytes
+        }
         if let local = localTile?(url), !local.isEmpty {
             stats.localHits += 1
             cache.insert(local, for: key, cost: local.count + key.utf8.count + 128)
@@ -1192,7 +1238,14 @@ public final class VectorTileProvider: TileProvider {
         stats.networkFetches += 1
         let response: SourceResponse
         do {
-            response = try sourceFetch(url, cancellation)
+            if pmtiles.owns(key) {
+                // A remote archive: ranges of one file, which no HTTP cache
+                // below could revalidate by this URL.
+                let bytes = try pmtiles.tile(key)
+                response = SourceResponse(status: bytes == nil ? 404 : 200, body: bytes)
+            } else {
+                response = try sourceFetch(url, cancellation)
+            }
         } catch {
             if cancellation.isCancelled { return nil }
             // Not an answer: the network is off, or failed. Either way the
@@ -1218,12 +1271,14 @@ public final class VectorTileProvider: TileProvider {
             return nil
         }
         cache.insert(bytes, for: key, cost: bytes.count + key.utf8.count + 128)
-        sourceDiskCache?.put(key, bytes, meta: SourceTileDiskCache.Meta(
-            etag: response.validators.etag,
-            lastModified: response.validators.lastModified,
-            fetchedAt: Date().timeIntervalSince1970,
-            maxAge: response.maxAge
-        ))
+        if !pmtiles.owns(key) {
+            sourceDiskCache?.put(key, bytes, meta: SourceTileDiskCache.Meta(
+                etag: response.validators.etag,
+                lastModified: response.validators.lastModified,
+                fetchedAt: Date().timeIntervalSince1970,
+                maxAge: response.maxAge
+            ))
+        }
         done.publish(bytes)
         sourceLanded(key)
         return bytes
@@ -1477,7 +1532,7 @@ public final class VectorTileProvider: TileProvider {
                 guard let bytes, !bytes.isEmpty else { return }
                 // Left in the claimed set on failure: a range the server does
                 // not have will not appear on a retry.
-                if let added = try? self.renderer.addGlyphs(bytes), added > 0 {
+                if let added = try? self.renderer.addGlyphs(bytes, forURL: url), added > 0 {
                     self.glyphsArrived()
                 }
             }

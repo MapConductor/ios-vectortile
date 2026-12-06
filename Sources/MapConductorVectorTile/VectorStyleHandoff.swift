@@ -43,6 +43,10 @@ public final class VectorStyleHandoff {
     /// The files route serving the package, when there is one.
     public let filesRoute: String?
 
+    /// The files route serving the style's `pmtiles://` sources, when it names any.
+    private let pmtilesRoute: String?
+    private let pmtiles: PMTilesSources?
+
     /**
      - Parameters:
        - offlinePackage: a package the map reads its tiles, glyphs and sprite
@@ -55,6 +59,13 @@ public final class VectorStyleHandoff {
          kept, so the map is answered from the device first and the network
          is only asked -- in the background, with `If-None-Match` /
          `If-Modified-Since` -- whether they changed. Nil fetches every time.
+       - onDiagnostics: told, on the main thread, of what went wrong after
+         this returned: a `pmtiles://` source that could not be opened.
+
+     A style that names `pmtiles://` sources is handed over once their
+     archives are open, which reads them: not every map reads that scheme
+     (Mapbox does not), so the archives are read here and their tiles served
+     from the local server, the same way on every map.
      */
     public init(
         styleJSON: String,
@@ -71,7 +82,8 @@ public final class VectorStyleHandoff {
         online: Bool = true,
         headers: [String: String] = [:],
         sourceCacheDirectory: URL? = nil,
-        sourceCacheBytes: Int = 128 * 1024 * 1024
+        sourceCacheBytes: Int = 128 * 1024 * 1024,
+        onDiagnostics: (([String]) -> Void)? = nil
     ) {
         self.support = support
         self.server = server
@@ -119,12 +131,62 @@ public final class VectorStyleHandoff {
             filesRoute = nil
             served = adjusted
         }
-        documentId = "vectortile-style-\(Self.digest(served))"
+        if offlinePackage == nil, PMTilesSources.mayName(served) {
+            let route = "vectortile-pmtiles-\(UUID().uuidString)"
+            let sources = PMTilesSources(headers: headers)
+            pmtilesRoute = route
+            pmtiles = sources
+            server.registerFiles(routeId: route, directory: Self.emptyFilesDirectory()) { relative in
+                do {
+                    return try sources.servedFile(relative)
+                } catch {
+                    NSLog("[MapConductorVectorTile] PMTiles tile could not be read: \(relative): \(error)")
+                    return nil
+                }
+            }
+            // The id cannot be the served content: that is not known until
+            // the archives are open. The route is in it instead, so it is
+            // still a new URL for a new handoff.
+            documentId = "vectortile-style-\(Self.digest(served + route))"
+        } else {
+            pmtilesRoute = nil
+            pmtiles = nil
+            documentId = "vectortile-style-\(Self.digest(served))"
+        }
         url = server.documentUrl(id: documentId)
         attributions = Self.attributions(ofStyle: served)
         diagnostics = notes
+        guard let pmtiles, let pmtilesRoute else {
+            show(served)
+            return
+        }
+        let filesUrl = server.filesUrl(routeId: pmtilesRoute)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { try pmtiles.rewrite(served, servedBy: filesUrl) }
+            DispatchQueue.main.async {
+                guard let self, !self.disposed else { return }
+                switch result {
+                case .success(let rewritten):
+                    self.show(rewritten)
+                case .failure(let error):
+                    onDiagnostics?(["a PMTiles source could not be opened: \(error)"])
+                }
+            }
+        }
+    }
+
+    private func show(_ served: String) {
         server.registerDocument(id: documentId, contentType: "application/json", body: Data(served.utf8))
         support.showStyle(url: url, attributionRules: attributions.map { AttributionRule(attribution: $0) })
+    }
+
+    /// A directory with nothing in it, for a files route answered entirely by
+    /// its fallback. Nothing ever writes to it.
+    private static func emptyFilesDirectory() -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mapconductor-vectortile-empty", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
     }
 
     /// Restores the map's previous design and stops serving the document.
@@ -134,6 +196,8 @@ public final class VectorStyleHandoff {
         support.clearStyle()
         server.unregisterDocument(id: documentId)
         if let filesRoute { server.unregisterFiles(routeId: filesRoute) }
+        if let pmtilesRoute { server.unregisterFiles(routeId: pmtilesRoute) }
+        pmtiles?.close()
     }
 
     /**

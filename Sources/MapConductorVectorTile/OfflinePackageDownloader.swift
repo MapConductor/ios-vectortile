@@ -207,7 +207,7 @@ public enum OfflinePackageDownloader {
                     index.record(url: url, relative: relative, bytes: pbf.count)
                     glyphCount += 1
                     // Fed back so the next tile asks only for what is still missing.
-                    _ = try? renderer.addGlyphs(pbf)
+                    _ = try? renderer.addGlyphs(pbf, forURL: url)
                 }
                 onProgress(Progress(phase: .glyphs, done: i + 1, total: displayTiles.count))
             }

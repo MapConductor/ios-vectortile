@@ -21,6 +21,15 @@ let usingLocalStyle = FileManager.default.fileExists(
 let styleDependency: Package.Dependency = usingLocalStyle
     ? .package(path: localStyleRoot.path)
     : .package(url: "https://github.com/MapConductor/ios-vectorstyle", from: "1.0.0")
+// `pmtiles://` sources in a style are read through the PMTiles reader, found
+// the same way as the style compiler above.
+let localPMTilesRoot = vectorTileRoot.deletingLastPathComponent().appendingPathComponent("ios-pmtiles")
+let usingLocalPMTiles = FileManager.default.fileExists(
+    atPath: localPMTilesRoot.appendingPathComponent("Package.swift").path
+)
+let pmtilesDependency: Package.Dependency = usingLocalPMTiles
+    ? .package(path: localPMTilesRoot.path)
+    : .package(url: "https://github.com/MapConductor/ios-pmtiles", from: "1.5.0")
 
 let package = Package(
     name: "mapconductor-vectortile",
@@ -38,6 +47,7 @@ let package = Package(
     dependencies: [
         coreDependency,
         styleDependency,
+        pmtilesDependency,
     ],
     targets: [
         // The Rust renderer. Built and packaged by the mapconductor-vectortile
@@ -49,6 +59,7 @@ let package = Package(
             dependencies: [
                 .product(name: "MapConductorCore", package: "ios-sdk-core"),
                 .product(name: "MapConductorVectorStyle", package: "ios-vectorstyle"),
+                .product(name: "MapConductorPMTiles", package: "ios-pmtiles"),
                 "MvtRender",
             ],
         ),
