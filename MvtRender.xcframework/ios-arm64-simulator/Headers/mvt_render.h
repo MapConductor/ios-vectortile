@@ -29,6 +29,9 @@ typedef struct MvtRenderer MvtRenderer;
 #define MVT_ERR_RENDER_FAILED (-3)
 #define MVT_ERR_PANIC (-4)
 
+// Scope to one native call on the current thread; restore the returned value.
+uint8_t mvt_set_thread_source_zoom_offset(uint8_t offset);
+
 /* Returns NULL on failure; *error_out then holds an owned message. */
 /// `display_tile_size` is how many points one tile covers where the host shows
 /// it -- not the pixel count a render is asked for (a label pass draws at twice
@@ -117,6 +120,14 @@ char *mvt_renderer_query_features(MvtRenderer *handle,
 
 /* Adds one fetched glyph range PBF. Returns the glyph count, or < 0. */
 int mvt_renderer_add_glyphs(MvtRenderer *handle, const uint8_t *pbf, size_t pbf_len);
+
+/* Adds one glyph range PBF fetched from `url`, filed under the font the URL
+ * asked for rather than the name inside the PBF. Returns the glyph count, or
+ * < 0. */
+int mvt_renderer_add_glyphs_for_url(MvtRenderer *handle,
+                                    const char *url,
+                                    const uint8_t *pbf,
+                                    size_t pbf_len);
 
 /* 1 when any glyph is loaded, 0 when none, < 0 on failure. */
 int mvt_renderer_has_glyphs(MvtRenderer *handle);

@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import MapConductorCore
 import MapConductorVectorStyle
 
@@ -81,6 +82,7 @@ public final class VectorTileRasteriser: VectorStyleRasteriser {
         private var displayedStyle: RasterStyleSnapshot?
         private var credits: [AttributionRule] = []
         private var resolvedTileSize = VectorTileProvider.defaultTileSize
+        private var declaredTileSize = VectorTileProvider.defaultTileSize
 
         /**
          Bumped whenever the pixels change for the same geometry.
@@ -93,6 +95,20 @@ public final class VectorTileRasteriser: VectorStyleRasteriser {
         private var groundGeneration = 0
         private var labelGeneration = 0
 
+        /**
+         The layers currently mounted for each half: normally one, briefly
+         two. Touched on the main thread only.
+
+         Changing a raster layer's source is remove-then-add on the map, so
+         the half would vanish -- and the map show the deepest tile it still
+         has, magnified -- for as long as the new source takes its first
+         tiles. The replacement goes up alongside under its own id and the
+         old one comes down a moment later, as in android-vectortile's
+         `VectorTileLayer`.
+         */
+        private var mountedGround: [String] = []
+        private var mountedLabels: [String] = []
+
         init(host: MapStyleHost, options: VectorTileRasteriser) {
             self.host = host
             self.options = options
@@ -101,10 +117,21 @@ public final class VectorTileRasteriser: VectorStyleRasteriser {
         func start(styleJSON: String) {
             work.async { [weak self] in
                 guard let self else { return }
+                let preference = host.serviceRegistry.get(RasterTilePreferenceKey.self)
                 resolvedTileSize =
                     options.tileSize
-                    ?? host.serviceRegistry.get(RasterTilePreferenceKey.self)?.preferredTileSize
+                    ?? preference?.preferredTileSize
                     ?? VectorTileProvider.defaultTileSize
+                // What the map is told. The point size for a map that lays
+                // tiles out in points, the pixel size for one that lays them
+                // out in physical pixels -- which is the provider's to say,
+                // through `RasterTilePreference.layoutInDevicePixels`. The
+                // tile URL always carries `resolvedTileSize`: that is what
+                // the provider renders at.
+                declaredTileSize =
+                    preference?.layoutInDevicePixels == true
+                    ? Int((Double(resolvedTileSize) * UIScreen.main.scale).rounded())
+                    : resolvedTileSize
                 do {
                     try apply(styleJSON: styleJSON, revision: nil)
                 } catch {
@@ -161,9 +188,22 @@ public final class VectorTileRasteriser: VectorStyleRasteriser {
             host.tileServer.unregister(routeId: "\(groupId)-geom")
             host.tileServer.unregister(routeId: "\(groupId)-labels")
             current?.closeAsync()
-            DispatchQueue.main.async { [host, groupId] in
-                host.removeRaster(id: "\(groupId)-geom")
-                host.removeRaster(id: "\(groupId)-labels")
+            DispatchQueue.main.async { [self] in
+                (mountedGround + mountedLabels).forEach { host.removeRaster(id: $0) }
+                mountedGround.removeAll()
+                mountedLabels.removeAll()
+            }
+        }
+
+        private func handOver(_ state: RasterLayerState, mounted: ReferenceWritableKeyPath<Rasterisation, [String]>) {
+            guard self[keyPath: mounted].last != state.id else { return }
+            host.upsertRaster(state)
+            self[keyPath: mounted].append(state.id)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.handover) { [weak self] in
+                guard let self, !isDisposed() else { return }
+                while self[keyPath: mounted].count > 1 {
+                    host.removeRaster(id: self[keyPath: mounted].removeFirst())
+                }
             }
         }
 
@@ -186,6 +226,7 @@ public final class VectorTileRasteriser: VectorStyleRasteriser {
             guard affects != .none else { return }
             let created = try build(styleJSON: styleJSON)
             watchGlyphs(of: created)
+            watchSources(of: created)
 
             lock.lock()
             guard !disposed, requestedRevision == nil || requestedRevision == revision else {
@@ -211,14 +252,15 @@ public final class VectorTileRasteriser: VectorStyleRasteriser {
             DispatchQueue.main.async { [weak self] in
                 guard let self, !isDisposed() else { return }
                 host.report(created.diagnostics())
-                if let ground { host.upsertRaster(ground) }
-                if let labels { host.upsertRaster(labels) }
+                if let ground { handOver(ground, mounted: \.mountedGround) }
+                if let labels { handOver(labels, mounted: \.mountedLabels) }
             }
         }
 
-        /// Glyphs arrive after the tiles that need them -- a range is a round
-        /// trip and a low zoom wants dozens -- so tiles are drawn with what
-        /// is loaded and the labels refetched once more is.
+        /// Tiles wait for their glyph ranges and are drawn once, with them.
+        /// This handover is for the exception: a tile that gave up waiting
+        /// (a stalled connection, or offline) and whose ranges landed later.
+        /// Only then are the labels refetched.
         private func watchGlyphs(of created: VectorTileProvider) {
             created.onGlyphsLoaded = { [weak self, weak created] in
                 guard let self else { return }
@@ -231,7 +273,33 @@ public final class VectorTileRasteriser: VectorStyleRasteriser {
                     lock.unlock()
                     DispatchQueue.main.async { [weak self] in
                         guard let self, !isDisposed() else { return }
-                        host.upsertRaster(labels)
+                        handOver(labels, mounted: \.mountedLabels)
+                    }
+                }
+            }
+        }
+
+        /// Tiles wait for their sources and are drawn once, complete. A tile
+        /// that gave up at the deadline is missing geometry as well as labels,
+        /// so when its sources land both halves are refetched -- unlike
+        /// glyphs, which only ever change the overlay. A revalidation that
+        /// finds new bytes upstream lands here too; both are rare.
+        private func watchSources(of created: VectorTileProvider) {
+            created.onSourcesLoaded = { [weak self, weak created] in
+                guard let self else { return }
+                work.async { [weak self, weak created] in
+                    guard let self, let created else { return }
+                    lock.lock()
+                    guard !disposed, provider === created else { lock.unlock(); return }
+                    groundGeneration += 1
+                    labelGeneration += 1
+                    let ground = groundState()
+                    let labels = labelState()
+                    lock.unlock()
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, !isDisposed() else { return }
+                        handOver(ground, mounted: \.mountedGround)
+                        handOver(labels, mounted: \.mountedLabels)
                     }
                 }
             }
@@ -252,14 +320,15 @@ public final class VectorTileRasteriser: VectorStyleRasteriser {
                         tileSize: resolvedTileSize,
                         cacheKey: "g\(groundGeneration)"
                     ),
-                    tileSize: resolvedTileSize,
+                    tileSize: declaredTileSize,
                     maxZoom: Self.maxZoom,
                     attributionRules: credits
                 ),
                 // Under everything the app declared, and under the
-                // labels. A style *is* the basemap here.
+                // labels. A style *is* the basemap here. Every generation
+                // at the same level: both draw the same map.
                 zIndex: -2,
-                id: "\(groupId)-geom"
+                id: "\(groupId)-geom-g\(groundGeneration)"
             )
         }
 
@@ -272,7 +341,7 @@ public final class VectorTileRasteriser: VectorStyleRasteriser {
                         tileSize: resolvedTileSize,
                         cacheKey: "g\(labelGeneration)"
                     ),
-                    tileSize: resolvedTileSize,
+                    tileSize: declaredTileSize,
                     maxZoom: Self.maxZoom,
                     // Both halves carry the credit, so hiding either one
                     // cannot silence it; the overlay ends in `distinct`.
@@ -280,7 +349,7 @@ public final class VectorTileRasteriser: VectorStyleRasteriser {
                 ),
                 visible: displayedStyle?.hasVisibleSymbols ?? true,
                 zIndex: -1,
-                id: "\(groupId)-labels"
+                id: "\(groupId)-labels-g\(labelGeneration)"
             )
         }
 
@@ -290,5 +359,8 @@ public final class VectorTileRasteriser: VectorStyleRasteriser {
         }
 
         private static let maxZoom = 22
+
+        /// How long a replaced half stays up. Matches `HANDOVER_MS` in android-vectortile.
+        private static let handover: DispatchTimeInterval = .milliseconds(900)
     }
 }

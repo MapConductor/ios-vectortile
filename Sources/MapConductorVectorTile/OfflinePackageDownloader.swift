@@ -75,8 +75,27 @@ public enum OfflinePackageDownloader {
                 return .success(data)
             }
         } ?? { url in httpFetch(url, headers: headers) }
-        let normalizedStyleJSON = try normalizeStyle(styleJSON, get: get)
-        let renderer = try VectorTileRenderer(styleJSON: normalizedStyleJSON, displayTileSize: VectorTileProvider.defaultTileSize)
+        // PMTiles sources: the package keeps the pmtiles:// URL with the
+        // archive's zoom range and bounds written in, so the style can be
+        // rewritten later without the network; the tiles are planned and read
+        // through the internal URLs, which come out the same then.
+        let pmtiles = PMTilesSources(headers: headers)
+        defer { pmtiles.close() }
+        let fetchSource: (String) -> FetchResult = { url in
+            if pmtiles.owns(url) {
+                do {
+                    guard let data = try pmtiles.tile(url), !data.isEmpty else { return .notFound }
+                    return .success(data)
+                } catch {
+                    return .temporaryFailure(URL(string: url) ?? URL(fileURLWithPath: "/"), nil)
+                }
+            }
+            guard let target = VectorTileProvider.parse(url) else { return .notFound }
+            return get(target)
+        }
+        let normalizedStyleJSON = try normalizeStyle(try pmtiles.annotate(styleJSON), get: get)
+        let plannedStyleJSON = try pmtiles.rewrite(normalizedStyleJSON)
+        let renderer = try VectorTileRenderer(styleJSON: plannedStyleJSON, displayTileSize: VectorTileProvider.defaultTileSize)
         defer { renderer.close() }
 
         let files = FileManager.default
@@ -146,16 +165,14 @@ public enum OfflinePackageDownloader {
             func launch(_ item: (url: String, relative: String)) {
                 group.addTask {
                     try Task.checkCancellation()
-                    if let target = VectorTileProvider.parse(item.url) {
-                        switch get(target) {
-                        case .success(let data):
-                            try write(directory: directory, relative: item.relative, data: data)
-                            index.record(url: item.url, relative: item.relative, bytes: data.count)
-                        case .notFound:
-                            break
-                        case .temporaryFailure(let url, let status):
-                            throw DownloadError.fetchFailed(url, status)
-                        }
+                    switch fetchSource(item.url) {
+                    case .success(let data):
+                        try write(directory: directory, relative: item.relative, data: data)
+                        index.record(url: item.url, relative: item.relative, bytes: data.count)
+                    case .notFound:
+                        break
+                    case .temporaryFailure(let url, let status):
+                        throw DownloadError.fetchFailed(url, status)
                     }
                     onProgress(Progress(phase: .tiles, done: index.done(), total: total))
                 }
@@ -207,7 +224,7 @@ public enum OfflinePackageDownloader {
                     index.record(url: url, relative: relative, bytes: pbf.count)
                     glyphCount += 1
                     // Fed back so the next tile asks only for what is still missing.
-                    _ = try? renderer.addGlyphs(pbf)
+                    _ = try? renderer.addGlyphs(pbf, forURL: url)
                 }
                 onProgress(Progress(phase: .glyphs, done: i + 1, total: displayTiles.count))
             }
@@ -238,7 +255,9 @@ public enum OfflinePackageDownloader {
             onProgress(Progress(phase: .sprite, done: ratio, total: 2))
         }
 
-        let style = (try? JSONSerialization.jsonObject(with: Data(normalizedStyleJSON.utf8)) as? [String: Any]) ?? [:]
+        // The templates the tiles were planned with: a PMTiles source's is the
+        // internal one, which is how its tiles are asked for.
+        let style = (try? JSONSerialization.jsonObject(with: Data(plannedStyleJSON.utf8)) as? [String: Any]) ?? [:]
         var templates: [String: String] = [:]
         for (id, value) in style["sources"] as? [String: Any] ?? [:] {
             if let source = value as? [String: Any], let tiles = source["tiles"] as? [String], let first = tiles.first {
@@ -276,6 +295,8 @@ public enum OfflinePackageDownloader {
             guard
                 var source = value as? [String: Any],
                 let tileJSONString = source["url"] as? String,
+                // An archive, not a TileJSON document; PMTilesSources reads it.
+                !tileJSONString.hasPrefix(PMTilesSources.scheme),
                 let tileJSONURL = VectorTileProvider.parse(tileJSONString)
             else { continue }
 
