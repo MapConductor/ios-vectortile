@@ -14,8 +14,14 @@ let coreDependency: Package.Dependency = usingLocalCore
 // サンプルアプリのように外から path 参照されるとそこが別の場所になり、兄弟ディレクトリ
 // を見つけられずリモートを取りに行って失敗する。`#filePath` から絶対パスで引く。
 let vectorTileRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+
+/// SwiftPM と Xcode は GitHub から取ったパッケージを `checkouts/` に兄弟として並べる
+/// （`.build/checkouts/` / `SourcePackages/checkouts/`）。そこで見つかる兄弟はローカル clone
+/// ではなく**別のリモート依存**なので、path 依存へ切り替えると解決の途中で依存の形が変わり
+/// `exhausted attempts to resolve the dependencies graph` で落ちる。
+let isRemoteCheckout = vectorTileRoot.deletingLastPathComponent().lastPathComponent == "checkouts"
 let localStyleRoot = vectorTileRoot.deletingLastPathComponent().appendingPathComponent("ios-vectorstyle")
-let usingLocalStyle = FileManager.default.fileExists(
+let usingLocalStyle = !isRemoteCheckout && FileManager.default.fileExists(
     atPath: localStyleRoot.appendingPathComponent("Package.swift").path
 )
 let styleDependency: Package.Dependency = usingLocalStyle
@@ -24,7 +30,7 @@ let styleDependency: Package.Dependency = usingLocalStyle
 // `pmtiles://` sources in a style are read through the PMTiles reader, found
 // the same way as the style compiler above.
 let localPMTilesRoot = vectorTileRoot.deletingLastPathComponent().appendingPathComponent("ios-pmtiles")
-let usingLocalPMTiles = FileManager.default.fileExists(
+let usingLocalPMTiles = !isRemoteCheckout && FileManager.default.fileExists(
     atPath: localPMTilesRoot.appendingPathComponent("Package.swift").path
 )
 let pmtilesDependency: Package.Dependency = usingLocalPMTiles
