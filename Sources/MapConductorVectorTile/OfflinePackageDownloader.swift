@@ -79,7 +79,7 @@ public enum OfflinePackageDownloader {
         // archive's zoom range and bounds written in, so the style can be
         // rewritten later without the network; the tiles are planned and read
         // through the internal URLs, which come out the same then.
-        let pmtiles = PMTilesSources(headers: headers)
+        let pmtiles = StyleArchives(headers: headers)
         defer { pmtiles.close() }
         let fetchSource: (String) -> FetchResult = { url in
             if pmtiles.owns(url) {
@@ -295,8 +295,8 @@ public enum OfflinePackageDownloader {
             guard
                 var source = value as? [String: Any],
                 let tileJSONString = source["url"] as? String,
-                // An archive, not a TileJSON document; PMTilesSources reads it.
-                !tileJSONString.hasPrefix(PMTilesSources.scheme),
+                // An archive or a GeoPackage, not a TileJSON document; StyleArchives reads it.
+                !StyleArchives.isArchiveUrl(tileJSONString),
                 let tileJSONURL = VectorTileProvider.parse(tileJSONString)
             else { continue }
 
