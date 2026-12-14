@@ -82,7 +82,8 @@ public final class VectorTileProvider: TileProvider {
     private let revalidator: ((URL, SourceValidators) throws -> SourceResponse)?
     private let sourceDiskCache: SourceTileDiskCache?
     /// The PMTiles archives the style reads from; empty when it names none.
-    private let pmtiles: PMTilesSources
+    /// The PMTiles archives and GeoPackages the style reads from; empty when it names none.
+    private let pmtiles: StyleArchives
     /// An offline package's fetcher, through which archive tiles are read so
     /// its online switch holds for them too.
     private let packageFetcher: OfflinePackage.Fetcher?
@@ -347,9 +348,9 @@ public final class VectorTileProvider: TileProvider {
         // pixels a render asks for (the label pass draws at twice the
         // pixels). It sets the size the style draws at and the zoom its
         // expressions are read at.
-        // `pmtiles://` sources become tiles this provider reads from the
-        // archives itself; the renderer only ever sees tile URLs.
-        let pmtiles = PMTilesSources(headers: headers)
+        // `pmtiles://` and `geopackage://` sources become tiles this
+        // provider reads itself; the renderer only ever sees tile URLs.
+        let pmtiles = StyleArchives(headers: headers)
         let drawn: String
         do {
             drawn = try drawnStyleJSON(try pmtiles.rewrite(styleJSON), rules)
@@ -357,12 +358,9 @@ public final class VectorTileProvider: TileProvider {
         } catch let error as VectorTileError {
             pmtiles.close()
             throw error
-        } catch let error as PMTilesError {
-            pmtiles.close()
-            throw VectorTileError.styleRejected("a PMTiles source could not be opened: \(error)")
         } catch {
             pmtiles.close()
-            throw error
+            throw VectorTileError.styleRejected("a PMTiles or GeoPackage source could not be opened: \(error)")
         }
         self.pmtiles = pmtiles
         self.packageFetcher = packageFetcher
@@ -516,7 +514,7 @@ public final class VectorTileProvider: TileProvider {
 
     /// Reasons the current style may not render as intended.
     public func diagnostics() -> [String] {
-        (try? renderer.diagnostics()) ?? []
+        ((try? renderer.diagnostics()) ?? []) + pmtiles.takeReports()
     }
 
     /// Replaces the style. Fetched vector tiles stay valid — the geometry is
@@ -529,8 +527,8 @@ public final class VectorTileProvider: TileProvider {
         let readable: String
         do {
             readable = try pmtiles.rewrite(styleJSON)
-        } catch let error as PMTilesError {
-            throw VectorTileError.styleRejected("a PMTiles source could not be opened: \(error)")
+        } catch {
+            throw VectorTileError.styleRejected("a PMTiles or GeoPackage source could not be opened: \(error)")
         }
         let drawn = try drawnStyleJSON(readable, rules)
         try renderer.setStyle(drawn)
@@ -1254,8 +1252,8 @@ public final class VectorTileProvider: TileProvider {
         let response: SourceResponse
         do {
             if pmtiles.owns(key) {
-                // A remote archive: ranges of one file, which no HTTP cache
-                // below could revalidate by this URL. Through an offline
+                // A remote archive or a GeoPackage: ranges of one file, which
+                // no HTTP cache below could revalidate by this URL. Through an offline
                 // package's fetcher when there is one, so its online switch
                 // holds here too.
                 let bytes: Data?

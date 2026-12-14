@@ -2,6 +2,7 @@ import CMvtRender
 import CryptoKit
 import Foundation
 import MapConductorCore
+import MapConductorGeoPackage
 import MapConductorPMTiles
 import MapConductorVectorStyle
 import Metal
