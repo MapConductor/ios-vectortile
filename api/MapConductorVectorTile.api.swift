@@ -7,6 +7,7 @@ import MapConductorPMTiles
 import MapConductorVectorStyle
 import Metal
 import Swift
+import SwiftUI
 import UIKit
 import _Concurrency
 import _StringProcessing
@@ -158,6 +159,16 @@ final public class VectorStyleHandoff {
   public static func attributions(ofStyle json: Swift::String) -> [Swift::String]
   @objc deinit
 }
+@_Concurrency::MainActor @preconcurrency public struct VectorTileLayer : MapConductorCore::ViewBasedMapOverlay, Swift::Identifiable {
+  @_Concurrency::MainActor @preconcurrency public let id: Swift::String
+  @_Concurrency::MainActor public init(style: Swift::String, rules: MapConductorVectorStyle::StyleRules = .none, tileSize: Swift::Int? = nil, opacity: Swift::Double = 1.0, visible: Swift::Bool = true, zIndex: Swift::Int = 0, maxZoom: Swift::Int = 22, headers: [Swift::String : Swift::String] = [:], renderMode: MapConductorVectorTile::VectorTileProvider.MapConductorVectorTile::RenderMode = .auto, renderScale: Swift::Int? = nil, diskCacheDir: Foundation::URL? = nil, onDiagnostics: (([Swift::String]) -> Swift::Void)? = nil, asBasemap: Swift::Bool = false, offlinePackage: MapConductorVectorTile::OfflinePackage? = nil, online: Swift::Bool = true, onOfflineStats: ((MapConductorVectorTile::OfflinePackage.MapConductorVectorTile::Stats) -> Swift::Void)? = nil)
+  @_Concurrency::MainActor @preconcurrency public var body: some SwiftUICore::View {
+    get
+  }
+  @_Concurrency::MainActor @preconcurrency public func append(to content: inout MapConductorCore::MapViewContent)
+  public typealias Body = @_opaqueReturnTypeOf("$s22MapConductorVectorTile0cD5LayerV4bodyQrvp", 0) __
+  public typealias ID = Swift::String
+}
 final public class VectorTileProvider : MapConductorCore::TileProvider {
   public static let defaultTileSize: Swift::Int
   public static let labelResolution: Swift::Int
@@ -299,6 +310,7 @@ public enum MvtStatus {
 extension MapConductorVectorTile::OfflinePackageDownloader.MapConductorVectorTile::Phase : Swift::Equatable {}
 extension MapConductorVectorTile::OfflinePackageDownloader.MapConductorVectorTile::Phase : Swift::Hashable {}
 extension MapConductorVectorTile::OfflinePackageDownloader.MapConductorVectorTile::Phase : Swift::RawRepresentable {}
+extension MapConductorVectorTile::VectorTileLayer : Swift::Sendable {}
 extension MapConductorVectorTile::VectorTileProvider.MapConductorVectorTile::Content : Swift::Equatable {}
 extension MapConductorVectorTile::VectorTileProvider.MapConductorVectorTile::Content : Swift::Hashable {}
 extension MapConductorVectorTile::VectorTileProvider.MapConductorVectorTile::RenderMode : Swift::Equatable {}
