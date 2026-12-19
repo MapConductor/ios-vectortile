@@ -2,10 +2,12 @@ import CMvtRender
 import CryptoKit
 import Foundation
 import MapConductorCore
+import MapConductorGeoPackage
 import MapConductorPMTiles
 import MapConductorVectorStyle
 import Metal
 import Swift
+import SwiftUI
 import UIKit
 import _Concurrency
 import _StringProcessing
@@ -149,15 +151,25 @@ final public class VectorStyleHandoff {
   final public let documentId: Swift::String
   final public let url: Swift::String
   final public let attributions: [Swift::String]
-  final public let support: any MapConductorCore::VectorStyleSupport
+  final public let support: any MapConductorFoundation::VectorStyleSupport
   final public let diagnostics: [Swift::String]
   final public let filesRoute: Swift::String?
-  public init(styleJSON: Swift::String, rules: MapConductorVectorStyle::StyleRules = .none, support: any MapConductorCore::VectorStyleSupport, server: MapConductorCore::LocalTileServer = TileServerRegistry.get(), offlinePackage: MapConductorVectorTile::OfflinePackage? = nil, online: Swift::Bool = true, headers: [Swift::String : Swift::String] = [:], sourceCacheDirectory: Foundation::URL? = nil, sourceCacheBytes: Swift::Int = 128 * 1024 * 1024, onDiagnostics: (([Swift::String]) -> Swift::Void)? = nil)
+  public init(styleJSON: Swift::String, rules: MapConductorVectorStyle::StyleRules = .none, support: any MapConductorFoundation::VectorStyleSupport, server: MapConductorFoundation::LocalTileServer = TileServerRegistry.get(), offlinePackage: MapConductorVectorTile::OfflinePackage? = nil, online: Swift::Bool = true, headers: [Swift::String : Swift::String] = [:], sourceCacheDirectory: Foundation::URL? = nil, sourceCacheBytes: Swift::Int = 128 * 1024 * 1024, onDiagnostics: (([Swift::String]) -> Swift::Void)? = nil)
   final public func dispose()
   public static func attributions(ofStyle json: Swift::String) -> [Swift::String]
   @objc deinit
 }
-final public class VectorTileProvider : MapConductorCore::TileProvider {
+@_Concurrency::MainActor @preconcurrency public struct VectorTileLayer : MapConductorSwiftUI::ViewBasedMapOverlay, Swift::Identifiable {
+  @_Concurrency::MainActor @preconcurrency public let id: Swift::String
+  @_Concurrency::MainActor public init(style: Swift::String, rules: MapConductorVectorStyle::StyleRules = .none, tileSize: Swift::Int? = nil, opacity: Swift::Double = 1.0, visible: Swift::Bool = true, zIndex: Swift::Int = 0, maxZoom: Swift::Int = 22, headers: [Swift::String : Swift::String] = [:], renderMode: MapConductorVectorTile::VectorTileProvider.MapConductorVectorTile::RenderMode = .auto, renderScale: Swift::Int? = nil, diskCacheDir: Foundation::URL? = nil, onDiagnostics: (([Swift::String]) -> Swift::Void)? = nil, asBasemap: Swift::Bool = false, offlinePackage: MapConductorVectorTile::OfflinePackage? = nil, online: Swift::Bool = true, onOfflineStats: ((MapConductorVectorTile::OfflinePackage.MapConductorVectorTile::Stats) -> Swift::Void)? = nil)
+  @_Concurrency::MainActor @preconcurrency public var body: some SwiftUICore::View {
+    get
+  }
+  @_Concurrency::MainActor @preconcurrency public func append(to content: inout MapConductorSwiftUI::MapViewContent)
+  public typealias Body = @_opaqueReturnTypeOf("$s22MapConductorVectorTile0cD5LayerV4bodyQrvp", 0) __
+  public typealias ID = Swift::String
+}
+final public class VectorTileProvider : MapConductorFoundation::TileProvider {
   public static let defaultTileSize: Swift::Int
   public static let labelResolution: Swift::Int
   public enum Content {
@@ -202,21 +214,21 @@ final public class VectorTileProvider : MapConductorCore::TileProvider {
   final public var glyphGenerationValue: Swift::Int {
     get
   }
-  final public var groundTiles: any MapConductorCore::TileProvider {
+  final public var groundTiles: any MapConductorFoundation::TileProvider {
     get
   }
-  final public var labelTiles: any MapConductorCore::TileProvider {
+  final public var labelTiles: any MapConductorFoundation::TileProvider {
     get
   }
-  final public func renderTile(request: MapConductorCore::TileRequest) -> Foundation::Data?
-  final public func renderTile(request: MapConductorCore::TileRequest, isCancelled: () -> Swift::Bool) -> Foundation::Data?
-  final public func prepareTile(request: MapConductorCore::TileRequest, isCancelled: () -> Swift::Bool)
-  final public func prepareTile(request: MapConductorCore::TileRequest, content: MapConductorVectorTile::VectorTileProvider.MapConductorVectorTile::Content = .full, isCancelled: () -> Swift::Bool = { false })
-  final public func renderTile(request: MapConductorCore::TileRequest, content: MapConductorVectorTile::VectorTileProvider.MapConductorVectorTile::Content = .full, isCancelled: () -> Swift::Bool = { false }) -> Foundation::Data?
+  final public func renderTile(request: MapConductorFoundation::TileRequest) -> Foundation::Data?
+  final public func renderTile(request: MapConductorFoundation::TileRequest, isCancelled: () -> Swift::Bool) -> Foundation::Data?
+  final public func prepareTile(request: MapConductorFoundation::TileRequest, isCancelled: () -> Swift::Bool)
+  final public func prepareTile(request: MapConductorFoundation::TileRequest, content: MapConductorVectorTile::VectorTileProvider.MapConductorVectorTile::Content = .full, isCancelled: () -> Swift::Bool = { false })
+  final public func renderTile(request: MapConductorFoundation::TileRequest, content: MapConductorVectorTile::VectorTileProvider.MapConductorVectorTile::Content = .full, isCancelled: () -> Swift::Bool = { false }) -> Foundation::Data?
 }
 final public class VectorTileRasteriser : MapConductorVectorStyle::VectorStyleRasteriser {
   public init(tileSize: Swift::Int? = nil, headers: [Swift::String : Swift::String] = [:], assetCacheDirectory: Foundation::URL? = nil, renderMode: MapConductorVectorTile::VectorTileProvider.MapConductorVectorTile::RenderMode = .auto, renderScale: Swift::Int? = nil)
-  final public func install(host: any MapConductorCore::MapStyleHost, styleJSON: Swift::String, affects _: MapConductorVectorStyle::StyleAffects) -> any MapConductorVectorStyle::VectorStyleRasterisation
+  final public func install(host: any MapConductorFoundation::MapStyleHost, styleJSON: Swift::String, affects _: MapConductorVectorStyle::StyleAffects) -> any MapConductorVectorStyle::VectorStyleRasterisation
   @objc deinit
 }
 public enum VectorTileError : Swift::Error, Swift::CustomStringConvertible {
@@ -298,6 +310,7 @@ public enum MvtStatus {
 extension MapConductorVectorTile::OfflinePackageDownloader.MapConductorVectorTile::Phase : Swift::Equatable {}
 extension MapConductorVectorTile::OfflinePackageDownloader.MapConductorVectorTile::Phase : Swift::Hashable {}
 extension MapConductorVectorTile::OfflinePackageDownloader.MapConductorVectorTile::Phase : Swift::RawRepresentable {}
+extension MapConductorVectorTile::VectorTileLayer : Swift::Sendable {}
 extension MapConductorVectorTile::VectorTileProvider.MapConductorVectorTile::Content : Swift::Equatable {}
 extension MapConductorVectorTile::VectorTileProvider.MapConductorVectorTile::Content : Swift::Hashable {}
 extension MapConductorVectorTile::VectorTileProvider.MapConductorVectorTile::RenderMode : Swift::Equatable {}

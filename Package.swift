@@ -37,6 +37,15 @@ let pmtilesDependency: Package.Dependency = usingLocalPMTiles
     ? .package(path: localPMTilesRoot.path)
     : .package(url: "https://github.com/MapConductor/ios-pmtiles", from: "1.5.0")
 
+// `geopackage://` sources: feature tables cut into vector tiles.
+let localGeoPackageRoot = vectorTileRoot.deletingLastPathComponent().appendingPathComponent("ios-geopackage")
+let usingLocalGeoPackage = !isRemoteCheckout && FileManager.default.fileExists(
+    atPath: localGeoPackageRoot.appendingPathComponent("Package.swift").path
+)
+let geoPackageDependency: Package.Dependency = usingLocalGeoPackage
+    ? .package(path: localGeoPackageRoot.path)
+    : .package(url: "https://github.com/MapConductor/ios-geopackage", from: "1.5.0")
+
 let package = Package(
     name: "mapconductor-vectortile",
     platforms: [
@@ -54,6 +63,7 @@ let package = Package(
         coreDependency,
         styleDependency,
         pmtilesDependency,
+        geoPackageDependency,
     ],
     targets: [
         // The Rust renderer. Built and packaged by the mapconductor-vectortile
@@ -66,6 +76,7 @@ let package = Package(
                 .product(name: "MapConductorCore", package: "ios-sdk-core"),
                 .product(name: "MapConductorVectorStyle", package: "ios-vectorstyle"),
                 .product(name: "MapConductorPMTiles", package: "ios-pmtiles"),
+                .product(name: "MapConductorGeoPackage", package: "ios-geopackage"),
                 "MvtRender",
             ],
         ),
@@ -73,6 +84,8 @@ let package = Package(
             name: "MapConductorVectorTileTests",
             dependencies: ["MapConductorVectorTile"],
             resources: [.process("Resources")],
+            // GeoPackageSourcesTests writes its GeoPackages with the platform's SQLite.
+            linkerSettings: [.linkedLibrary("sqlite3")],
         ),
     ]
 )

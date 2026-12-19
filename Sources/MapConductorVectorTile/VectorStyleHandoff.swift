@@ -43,12 +43,12 @@ public final class VectorStyleHandoff {
     /// The files route serving the package, when there is one.
     public let filesRoute: String?
 
-    /// The files route serving the style's `pmtiles://` sources, when it names any.
+    /// The files route serving the style's `pmtiles://` and `geopackage://` sources, when it names any.
     private let pmtilesRoute: String?
-    private let pmtiles: PMTilesSources?
+    private let pmtiles: StyleArchives?
     /// The archives an offline package's style names, read for what the
     /// package lacks while online.
-    private let packagePMTiles: PMTilesSources?
+    private let packagePMTiles: StyleArchives?
 
     /**
      - Parameters:
@@ -111,9 +111,9 @@ public final class VectorStyleHandoff {
             // the internal URLs; what it lacks is read from the archives, not
             // HTTP. The package's style says each source's range already, so
             // nothing is opened until a tile is wanted.
-            var archives: PMTilesSources?
-            if online, PMTilesSources.mayName(offlinePackage.styleJSON) {
-                let sources = PMTilesSources(headers: headers)
+            var archives: StyleArchives?
+            if online, StyleArchives.mayName(offlinePackage.styleJSON) {
+                let sources = StyleArchives(headers: headers)
                 _ = try? sources.rewrite(offlinePackage.styleJSON)
                 archives = sources
             }
@@ -152,16 +152,16 @@ public final class VectorStyleHandoff {
             packagePMTiles = nil
             served = adjusted
         }
-        if offlinePackage == nil, PMTilesSources.mayName(served) {
+        if offlinePackage == nil, StyleArchives.mayName(served) {
             let route = "vectortile-pmtiles-\(UUID().uuidString)"
-            let sources = PMTilesSources(headers: headers)
+            let sources = StyleArchives(headers: headers)
             pmtilesRoute = route
             pmtiles = sources
             server.registerFiles(routeId: route, directory: Self.emptyFilesDirectory()) { relative in
                 do {
                     return try sources.servedFile(relative)
                 } catch {
-                    NSLog("[MapConductorVectorTile] PMTiles tile could not be read: \(relative): \(error)")
+                    NSLog("[MapConductorVectorTile] archive tile could not be read: \(relative): \(error)")
                     return nil
                 }
             }
@@ -189,8 +189,10 @@ public final class VectorStyleHandoff {
                 switch result {
                 case .success(let rewritten):
                     self.show(rewritten)
+                    let reports = pmtiles.takeReports()
+                    if !reports.isEmpty { onDiagnostics?(reports) }
                 case .failure(let error):
-                    onDiagnostics?(["a PMTiles source could not be opened: \(error)"])
+                    onDiagnostics?(["a PMTiles or GeoPackage source could not be opened: \(error)"])
                 }
             }
         }
