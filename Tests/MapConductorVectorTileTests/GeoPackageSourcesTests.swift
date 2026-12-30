@@ -149,4 +149,98 @@ final class GeoPackageSourcesTests: XCTestCase {
         defer { written.close() }
         XCTAssertNotEqual(try self.template(try written.rewrite(style(file))), template)
     }
+
+    /// A square polygon around a point as a GeoPackage geometry blob: little-endian, srs 4326, no envelope.
+    private func square(_ lon: Double, _ lat: Double, _ d: Double) -> Data {
+        let ring = [(lon - d, lat - d), (lon + d, lat - d), (lon + d, lat + d), (lon - d, lat + d), (lon - d, lat - d)]
+        var data = Data([0x47, 0x50, 0, 1])
+        func u32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) } }
+        withUnsafeBytes(of: Int32(4326).littleEndian) { data.append(contentsOf: $0) }
+        data.append(1)
+        u32(3)
+        u32(1)
+        u32(UInt32(ring.count))
+        for (x, y) in ring {
+            withUnsafeBytes(of: x.bitPattern.littleEndian) { data.append(contentsOf: $0) }
+            withUnsafeBytes(of: y.bitPattern.littleEndian) { data.append(contentsOf: $0) }
+        }
+        return data
+    }
+
+    /// Adds `zones`, one square about 0.002 degrees across around Tokyo Station, without an R-tree.
+    private func addZones(_ url: URL) throws {
+        var db: OpaquePointer?
+        guard sqlite3_open(url.path, &db) == SQLITE_OK else { throw NSError(domain: "sqlite", code: 0) }
+        defer { sqlite3_close(db) }
+        try exec(db, """
+        INSERT INTO gpkg_contents VALUES ('zones', 'features', 'zones', '', 139.766, 35.680, 139.768, 35.682, 4326);
+        INSERT INTO gpkg_geometry_columns VALUES ('zones', 'geom', 'POLYGON', 4326, 0, 0);
+        CREATE TABLE zones (fid INTEGER PRIMARY KEY AUTOINCREMENT, geom BLOB, title TEXT);
+        """)
+        var statement: OpaquePointer?
+        sqlite3_prepare_v2(db, "INSERT INTO zones (geom, title) VALUES (?, 'Marunouchi')", -1, &statement, nil)
+        let blob = square(139.7671, 35.6812, 0.001)
+        _ = blob.withUnsafeBytes { raw in
+            sqlite3_bind_blob(statement, 1, raw.baseAddress, Int32(blob.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        }
+        sqlite3_step(statement)
+        sqlite3_finalize(statement)
+    }
+
+    private func clickStyle(_ url: URL, spotsVisible: Bool = true) -> String {
+        func layer(_ id: String, _ type: String, _ table: String) -> [String: Any] {
+            ["id": id, "type": type, "source": "gpkg", "source-layer": table]
+        }
+        // Spelt as the table is not: names are matched without case.
+        var spots = layer("spots", "circle", "SPOTS")
+        if !spotsVisible { spots["layout"] = ["visibility": "none"] }
+        let style: [String: Any] = [
+            "version": 8,
+            "sources": [
+                "gpkg": ["type": "vector", "url": "geopackage://\(url.path)"],
+                "other": ["type": "vector", "tiles": ["https://example.com/{z}/{x}/{y}.mvt"]],
+            ],
+            "layers": [
+                layer("zones-fill", "fill", "zones"),
+                layer("zones-line", "line", "zones"),
+                ["id": "roads", "type": "line", "source": "other", "source-layer": "spots"],
+                spots,
+            ],
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: style, options: [.withoutEscapingSlashes])
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    func testAClickFindsTheTopmostFeatureAmongTheStylesLayers() throws {
+        let file = directory.appendingPathComponent("c.gpkg")
+        try write(file)
+        try addZones(file)
+        let z = 16.0
+        let px = 360 / (256 * pow(2, z))
+        let sources = GeoPackageSources(headers: [:])
+        defer { sources.close() }
+        _ = try sources.rewrite(clickStyle(file))
+        // On the station: the spots layer is drawn last, so on top.
+        XCTAssertEqual(
+            try sources.featureAt(clickStyle(file), longitude: 139.7671 + 3 * px, latitude: 35.6812, zoom: z),
+            VectorTileFeature(sourceLayer: "spots", id: 1, properties: [("name", .text("Tokyo Station"))])
+        )
+        // Hidden, it is passed over for what is under it.
+        XCTAssertEqual(
+            try sources.featureAt(clickStyle(file, spotsVisible: false), longitude: 139.7671 + 3 * px, latitude: 35.6812, zoom: z),
+            VectorTileFeature(sourceLayer: "zones", id: 1, properties: [("title", .text("Marunouchi"))])
+        )
+        // Inside the zone, away from the station.
+        XCTAssertEqual(
+            try sources.featureAt(clickStyle(file), longitude: 139.7671 + 20 * px, latitude: 35.6812, zoom: z)?.sourceLayer,
+            "zones"
+        )
+        // Outside everything.
+        XCTAssertNil(try sources.featureAt(clickStyle(file), longitude: 139.77, latitude: 35.69, zoom: z))
+        // A style without a GeoPackage has nothing to hit.
+        XCTAssertNil(try sources.featureAt(
+            style(file).replacingOccurrences(of: "geopackage://", with: "https://"),
+            longitude: 139.7671, latitude: 35.6812, zoom: z
+        ))
+    }
 }

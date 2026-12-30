@@ -479,6 +479,15 @@ public final class VectorTileProvider: TileProvider {
         cache = previous.cache
     }
 
+    /**
+     The feature a click hits among the style's GeoPackage sources, read from
+     the files this provider opened for its tiles; see
+     ``GeoPackageSources/featureAt(_:longitude:latitude:zoom:tolerancePx:)``.
+     */
+    func featureAt(_ styleJSON: String, longitude: Double, latitude: Double, zoom: Double) throws -> VectorTileFeature? {
+        try pmtiles.featureAt(styleJSON, longitude: longitude, latitude: latitude, zoom: zoom)
+    }
+
     /// Stops accepting requests immediately; waits for active native calls off the UI thread.
     public func closeAsync() {
         guard beginClose() else { return }
