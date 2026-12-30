@@ -233,6 +233,86 @@ final class GeoPackageSources: @unchecked Sendable {
         return token
     }
 
+    /**
+     The feature a click at a point hits among the `geopackage://` sources of
+     `styleJSON`: the style's layers from the top (the last drawn) down, each
+     feature table once, a layer with `visibility: none` skipped; in a table,
+     the last row hit (drawn on top). Nil when nothing is hit.
+
+     Only the R-tree nodes and rows near the point are read, from the same
+     opened file the tiles are cut from. Reads block: call it off the main
+     thread.
+
+     js-vectortile's `geoPackageFeatureAt` and android-vectortile's
+     `GeoPackageSources.featureAt` are the same.
+
+     - Parameter zoom: the camera's zoom
+     - Throws: when a file cannot be read now
+     */
+    func featureAt(
+        _ styleJSON: String,
+        longitude: Double,
+        latitude: Double,
+        zoom: Double,
+        tolerancePx: Double = VectorTileFeature.clickTolerancePx
+    ) throws -> VectorTileFeature? {
+        guard
+            Self.mayName(styleJSON),
+            let style = try JSONSerialization.jsonObject(with: Data(styleJSON.utf8)) as? [String: Any],
+            let sources = style["sources"] as? [String: Any]
+        else { return nil }
+        let layers = style["layers"] as? [[String: Any]] ?? []
+        var seen: Set<String> = []
+        for layer in layers.reversed() {
+            guard let name = layer["source"] as? String, let table = layer["source-layer"] as? String else { continue }
+            if (layer["layout"] as? [String: Any])?["visibility"] as? String == "none" { continue }
+            guard
+                let source = sources[name] as? [String: Any],
+                source["type"] as? String == "vector",
+                let url = source["url"] as? String, url.hasPrefix(Self.scheme)
+            else { continue }
+            let location = String(url.dropFirst(Self.scheme.count))
+            guard seen.insert("\(location)\u{0}\(table.lowercased())").inserted else { continue }
+            guard let featureTable = try featureTable(location, table) else { continue }
+            guard let top = try featureTable.featuresAt(
+                longitude: longitude, latitude: latitude, zoom: zoom, tolerancePx: tolerancePx
+            ).last else { continue }
+            return VectorTileFeature(sourceLayer: featureTable.tableName, id: top.id, properties: top.properties)
+        }
+        return nil
+    }
+
+    /// Feature tables opened for ``featureAt(_:longitude:latitude:zoom:tolerancePx:)``,
+    /// by location and lower-cased name; nil for one that cannot be shown.
+    private var featureTables: [String: GeoPackageFeatureTable?] = [:]
+
+    private func featureTable(_ location: String, _ table: String) throws -> GeoPackageFeatureTable? {
+        let key = "\(location)\u{0}\(table.lowercased())"
+        lock.lock()
+        if let known = featureTables[key] {
+            lock.unlock()
+            return known
+        }
+        lock.unlock()
+        let geoPackage = try open(location)
+        let opened: GeoPackageFeatureTable?
+        if geoPackage.geometryColumn(table) == nil {
+            opened = nil
+        } else {
+            do {
+                opened = try geoPackage.featureTable(table)
+            } catch is GeoPackageError {
+                // A table the map cannot show (a projection it cannot draw) has nothing to hit.
+                opened = nil
+            }
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        if let raced = featureTables[key] { return raced }
+        featureTables[key] = .some(opened)
+        return opened
+    }
+
     private func open(_ location: String) throws -> GeoPackage {
         lock.lock()
         if let geoPackage = opened[location] {
@@ -261,6 +341,7 @@ final class GeoPackageSources: @unchecked Sendable {
         let all = Array(opened.values)
         opened.removeAll()
         served.removeAll()
+        featureTables.removeAll()
         lock.unlock()
         all.forEach { $0.close() }
     }

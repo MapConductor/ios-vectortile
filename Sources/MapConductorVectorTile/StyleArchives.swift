@@ -67,6 +67,17 @@ final class StyleArchives: @unchecked Sendable {
         return try pmtiles.servedFile(relativePath)
     }
 
+    /// See ``GeoPackageSources/featureAt(_:longitude:latitude:zoom:tolerancePx:)``.
+    func featureAt(
+        _ styleJSON: String,
+        longitude: Double,
+        latitude: Double,
+        zoom: Double,
+        tolerancePx: Double = VectorTileFeature.clickTolerancePx
+    ) throws -> VectorTileFeature? {
+        try geoPackages.featureAt(styleJSON, longitude: longitude, latitude: latitude, zoom: zoom, tolerancePx: tolerancePx)
+    }
+
     /// What a style drew that cannot be shown, since last asked.
     func takeReports() -> [String] {
         geoPackages.takeReports()

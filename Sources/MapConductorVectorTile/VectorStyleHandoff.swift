@@ -213,6 +213,16 @@ public final class VectorStyleHandoff {
     }
 
     /// Restores the map's previous design and stops serving the document.
+    /**
+     The feature a click hits among the style's GeoPackage sources, read from
+     the files opened for the map; see
+     ``GeoPackageSources/featureAt(_:longitude:latitude:zoom:tolerancePx:)``.
+     Nil when nothing here reads them: an offline package, offline.
+     */
+    func featureAt(_ styleJSON: String, longitude: Double, latitude: Double, zoom: Double) throws -> VectorTileFeature? {
+        try (pmtiles ?? packagePMTiles)?.featureAt(styleJSON, longitude: longitude, latitude: latitude, zoom: zoom)
+    }
+
     public func dispose() {
         guard !disposed else { return }
         disposed = true

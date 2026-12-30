@@ -33,6 +33,13 @@ import UIKit
 
  A source may name a PMTiles archive (`"url": "pmtiles://https://…"`) or a
  GeoPackage's feature tables (`"url": "geopackage://https://…"`) on every map.
+ With `onClick`, a map click on a GeoPackage feature reports it:
+
+ ```swift
+ VectorTileLayer(style: style, onClick: { feature, position in
+     selected = (feature.sourceLayer, position)
+ })
+ ```
 
  android-vectortile's `VectorTileLayer` and react-vectortile's
  `VectorTileLayer` are the same component.
@@ -47,6 +54,9 @@ public struct VectorTileLayer: ViewBasedMapOverlay, Identifiable {
     private let preference: RasterTilePreference?
     private let onDiagnostics: (([String]) -> Void)?
     private let onOfflineStats: ((OfflinePackage.Stats) -> Void)?
+    private let onClick: ((VectorTileFeature, GeoPoint) -> Void)?
+    /// The map's clicks and camera, read while the content is built.
+    private let clicks: VectorTileLayerModel.ClickSource?
 
     /// What may change without the tiles changing: pushed onto the mounted layers.
     struct Settings: Equatable {
@@ -88,6 +98,14 @@ public struct VectorTileLayer: ViewBasedMapOverlay, Identifiable {
          lacks. Meaningless without a package.
        - onOfflineStats: counts of what the package answered and what it could
          not, on the main thread
+       - onClick: told, on the main thread, of the feature a map click hits
+         among the style's `geopackage://` sources, and where the map was
+         clicked: the style's layers from the top down, a layer with
+         `visibility: none` skipped, within
+         ``VectorTileFeature/clickTolerancePx`` of a line or a point. The
+         click is not taken: the map's `onMapClick` hears it first, as on
+         android and the web. A click that hits nothing calls nothing. Only
+         the latest click is answered.
      */
     @MainActor
     public init(
@@ -106,7 +124,8 @@ public struct VectorTileLayer: ViewBasedMapOverlay, Identifiable {
         asBasemap: Bool = false,
         offlinePackage: OfflinePackage? = nil,
         online: Bool = true,
-        onOfflineStats: ((OfflinePackage.Stats) -> Void)? = nil
+        onOfflineStats: ((OfflinePackage.Stats) -> Void)? = nil,
+        onClick: ((VectorTileFeature, GeoPoint) -> Void)? = nil
     ) {
         let registry = MapServiceRegistryScope.current
         direct = asBasemap ? registry.get(VectorStyleSupportKey.self) : nil
@@ -138,6 +157,10 @@ public struct VectorTileLayer: ViewBasedMapOverlay, Identifiable {
         id = model.groupId
         self.onDiagnostics = onDiagnostics
         self.onOfflineStats = onOfflineStats
+        self.onClick = onClick
+        clicks = onClick == nil ? nil : registry.get(OverlayControllerRegistryKey.self).map { overlays in
+            VectorTileLayerModel.ClickSource(overlays: overlays, camera: registry.get(MapCameraPositionKey.self))
+        }
     }
 
     /// Which path the layer takes; a map registers its capabilities as it comes up.
@@ -156,11 +179,17 @@ public struct VectorTileLayer: ViewBasedMapOverlay, Identifiable {
                 model.retain()
                 model.onDiagnostics = onDiagnostics
                 model.onOfflineStats = onOfflineStats
+                model.onClick = onClick
                 model.apply(settings)
                 model.start(mode: mode, direct: direct)
+                model.listenForClicks(clicks)
             }
             .onDisappear { model.release() }
             .onChange(of: settings) { model.apply($0) }
+            .onChange(of: clicks) {
+                model.onClick = onClick
+                model.listenForClicks($0)
+            }
             .onChange(of: mode) { model.start(mode: $0, direct: direct) }
             .id(key)
     }
@@ -225,6 +254,7 @@ final class VectorTileLayerModel {
     private var settings: VectorTileLayer.Settings
     var onDiagnostics: (([String]) -> Void)?
     var onOfflineStats: ((OfflinePackage.Stats) -> Void)?
+    var onClick: ((VectorTileFeature, GeoPoint) -> Void)?
 
     private var users = 0
     private var mode: Mode?
@@ -283,7 +313,68 @@ final class VectorTileLayerModel {
         guard users <= 0 else { return }
         if let key = Self.models.first(where: { $0.value === self })?.key { Self.models.removeValue(forKey: key) }
         stop()
+        listenForClicks(nil)
         slots.forEach { $0.visible = false }
+    }
+
+    // MARK: - Clicks
+
+    /// Where a layer hears the map's clicks: the map's observers, and its camera for the zoom.
+    struct ClickSource: Equatable {
+        let overlays: OverlayControllerRegistry
+        let camera: MapCameraPositionAccess?
+
+        static func == (a: ClickSource, b: ClickSource) -> Bool {
+            a.overlays === b.overlays && a.camera === b.camera
+        }
+    }
+
+    private var listening: (source: ClickSource, stop: () -> Void)?
+    private var clickGeneration = 0
+
+    /// Hears `source`'s map clicks (android-vectortile's and the web's
+    /// `addMapClickObserver`), or none when it is nil.
+    func listenForClicks(_ source: ClickSource?) {
+        if listening?.source == source { return }
+        listening?.stop()
+        listening = nil
+        guard let source else { return }
+        let camera = source.camera
+        let stop = source.overlays.addMapClickObserver { [weak self] point in
+            let zoom = camera?.cameraPosition?.zoom
+            DispatchQueue.main.async { self?.featureClick(point, zoom: zoom) }
+        }
+        listening = (source, stop)
+    }
+
+    private func featureClick(_ point: GeoPoint, zoom: Double?) {
+        guard onClick != nil, let zoom, let style = styleJson, GeoPackageSources.mayName(style) else { return }
+        let lookup: ((Double, Double, Double) throws -> VectorTileFeature?)?
+        if let provider {
+            lookup = { [provider] in try provider.featureAt(style, longitude: $0, latitude: $1, zoom: $2) }
+        } else if let handoff {
+            lookup = { [handoff] in try handoff.featureAt(style, longitude: $0, latitude: $1, zoom: $2) }
+        } else {
+            lookup = nil
+        }
+        guard let lookup else { return }
+        // Only the latest click is answered.
+        clickGeneration += 1
+        let generation = clickGeneration
+        let longitude = point.longitude
+        let latitude = point.latitude
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { try lookup(longitude, latitude, zoom) }
+            DispatchQueue.main.async {
+                guard let self, generation == self.clickGeneration else { return }
+                switch result {
+                case let .success(feature):
+                    if let feature { self.onClick?(feature, point) }
+                case let .failure(error):
+                    self.onDiagnostics?(["the clicked feature could not be read: \(error)"])
+                }
+            }
+        }
     }
 
     // MARK: - Settings

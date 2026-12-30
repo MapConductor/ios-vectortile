@@ -159,9 +159,20 @@ final public class VectorStyleHandoff {
   public static func attributions(ofStyle json: Swift::String) -> [Swift::String]
   @objc deinit
 }
+public struct VectorTileFeature : Swift::Equatable, Swift::Sendable {
+  public let sourceLayer: Swift::String
+  public let id: Swift::Int64?
+  public let properties: [(name: Swift::String, value: MapConductorGeoPackage::GeoPackagePropertyValue)]
+  public init(sourceLayer: Swift::String, id: Swift::Int64?, properties: [(name: Swift::String, value: MapConductorGeoPackage::GeoPackagePropertyValue)])
+  public subscript(name: Swift::String) -> MapConductorGeoPackage::GeoPackagePropertyValue? {
+    get
+  }
+  public static func == (a: MapConductorVectorTile::VectorTileFeature, b: MapConductorVectorTile::VectorTileFeature) -> Swift::Bool
+  public static let clickTolerancePx: Swift::Double
+}
 @_Concurrency::MainActor @preconcurrency public struct VectorTileLayer : MapConductorSwiftUI::ViewBasedMapOverlay, Swift::Identifiable {
   @_Concurrency::MainActor @preconcurrency public let id: Swift::String
-  @_Concurrency::MainActor public init(style: Swift::String, rules: MapConductorVectorStyle::StyleRules = .none, tileSize: Swift::Int? = nil, opacity: Swift::Double = 1.0, visible: Swift::Bool = true, zIndex: Swift::Int = 0, maxZoom: Swift::Int = 22, headers: [Swift::String : Swift::String] = [:], renderMode: MapConductorVectorTile::VectorTileProvider.MapConductorVectorTile::RenderMode = .auto, renderScale: Swift::Int? = nil, diskCacheDir: Foundation::URL? = nil, onDiagnostics: (([Swift::String]) -> Swift::Void)? = nil, asBasemap: Swift::Bool = false, offlinePackage: MapConductorVectorTile::OfflinePackage? = nil, online: Swift::Bool = true, onOfflineStats: ((MapConductorVectorTile::OfflinePackage.MapConductorVectorTile::Stats) -> Swift::Void)? = nil)
+  @_Concurrency::MainActor public init(style: Swift::String, rules: MapConductorVectorStyle::StyleRules = .none, tileSize: Swift::Int? = nil, opacity: Swift::Double = 1.0, visible: Swift::Bool = true, zIndex: Swift::Int = 0, maxZoom: Swift::Int = 22, headers: [Swift::String : Swift::String] = [:], renderMode: MapConductorVectorTile::VectorTileProvider.MapConductorVectorTile::RenderMode = .auto, renderScale: Swift::Int? = nil, diskCacheDir: Foundation::URL? = nil, onDiagnostics: (([Swift::String]) -> Swift::Void)? = nil, asBasemap: Swift::Bool = false, offlinePackage: MapConductorVectorTile::OfflinePackage? = nil, online: Swift::Bool = true, onOfflineStats: ((MapConductorVectorTile::OfflinePackage.MapConductorVectorTile::Stats) -> Swift::Void)? = nil, onClick: ((MapConductorVectorTile::VectorTileFeature, MapConductorFoundation::GeoPoint) -> Swift::Void)? = nil)
   @_Concurrency::MainActor @preconcurrency public var body: some SwiftUICore::View {
     get
   }
